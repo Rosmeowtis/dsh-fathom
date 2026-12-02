@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Fathom 编辑钩子",
+    "description": "在每次文件改动前后自动运行 fathom hook pre-edit 与 post-edit：改动落地前给出爆炸半径提示，改动后给出 Graph-Diff 守卫报告，模型调用的工具本身不变。",
+    "detail": "docs/DETAIL.md"
+  }
+}

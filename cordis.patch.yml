@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-fathom
+      name: 'dsh-fathom'
+      config: {}

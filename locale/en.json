@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Fathom edit hooks",
+    "description": "Runs fathom hook pre-edit and post-edit around every file mutation: the model sees blast-radius hints before the edit lands and a Graph-Diff guard report after it, without changing the tool it calls.",
+    "detail": "docs/DETAIL.md"
+  }
+}
