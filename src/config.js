@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+
 export const PLUGIN_ID = "dsh-fathom";
 
 export const DEFAULTS = {
@@ -62,8 +64,14 @@ function stubSchemastery() {
 
 let z;
 try {
-  const mod = await import("@deepseek-ai/schemastery");
-  z = mod.default ?? mod;
+  const req = createRequire(import.meta.url);
+  const searchPaths = [process.env.DSH_INSTALL_DIR, process.env.DSH_PROFILE_DIR].filter(Boolean);
+  const resolved =
+    searchPaths.length > 0
+      ? req.resolve("@deepseek-ai/schemastery", { paths: searchPaths })
+      : req.resolve("@deepseek-ai/schemastery");
+  const mod = req(resolved);
+  z = mod?.default ?? mod;
   if (typeof z?.object !== "function") throw new Error("unexpected schemastery export shape");
 } catch {
   z = stubSchemastery();
