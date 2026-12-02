@@ -228,10 +228,10 @@ export function apply(ctx, config) {
         const { targets } = extractMutationTargets(exec.name, exec.arguments);
         if (targets.length > 0) {
           const hint = await runFathomHook({
+            ...cfg,
             mode: 'pre-edit',
             repoRoot: resolveRepoRoot(ctx, exec.agent, cfg),
             filePaths: targets,
-            ...cfg,
             signal: exec.signal,
             logger: ctx.logger,
           });
@@ -261,10 +261,10 @@ export function apply(ctx, config) {
         const { targets } = extractMutationTargets(exec.name, exec.arguments);
         if (targets.length > 0) {
           postGuard = await runFathomHook({
+            ...cfg,
             mode: 'post-edit',
             repoRoot: resolveRepoRoot(ctx, exec.agent, cfg),
             filePaths: targets,
-            ...cfg,
             signal: exec.signal,
             logger: ctx.logger,
           });

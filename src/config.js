@@ -87,17 +87,20 @@ export function unwrapVolatile(value) {
 }
 
 function pickBoolean(value, fallback) {
-  return typeof value === "boolean" ? value : fallback;
+  const resolved = unwrapVolatile(value);
+  return typeof resolved === "boolean" ? resolved : fallback;
 }
 
 function pickString(value, fallback) {
-  return typeof value === "string" ? value : fallback;
+  const resolved = unwrapVolatile(value);
+  return typeof resolved === "string" ? resolved : fallback;
 }
 
 function pickNumber(value, field) {
+  const resolved = unwrapVolatile(value);
   const [min, max] = RANGES[field];
-  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULTS[field];
-  return Math.min(max, Math.max(min, value));
+  if (typeof resolved !== "number" || !Number.isFinite(resolved)) return DEFAULTS[field];
+  return Math.min(max, Math.max(min, resolved));
 }
 
 export function resolveConfig(rawConfig) {
