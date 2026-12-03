@@ -25,6 +25,58 @@ function clip(text, max = MESSAGE_MAX_CHARS) {
   return value.length <= max ? value : `${value.slice(0, max - 3)}...`;
 }
 
+// A receipt line says the hook ran, on what, how long it took, and — when it
+// produced nothing — whether that was silence or a failure. Without it an
+// enabled plugin and a broken one look the same in the transcript.
+function receiptLine(mode, filePaths, result) {
+  const files =
+    filePaths.length > 1 ? `${filePaths[0]} +${filePaths.length - 1}` : (filePaths[0] ?? '?');
+  const note =
+    result.outcome === 'ok'
+      ? ''
+      : result.outcome === 'empty'
+        ? ' · no signal'
+        : ` · FAILED: ${result.error ?? result.outcome}`;
+  return `── fathom ${mode} · ${files} · ${result.ms}ms${note}`;
+}
+
+function blockOf(receipt, text) {
+  return text ? `${receipt}\n${text}` : receipt;
+}
+
+function createStats() {
+  return { calls: 0, withText: 0, silent: 0, failed: 0, reasons: new Map(), totalMs: 0, last: null };
+}
+
+function recordCall(stats, mode, filePaths, result) {
+  stats.calls += 1;
+  stats.totalMs += result.ms;
+  if (result.outcome === 'ok') stats.withText += 1;
+  else if (result.outcome === 'empty') stats.silent += 1;
+  else {
+    stats.failed += 1;
+    const reason = result.error ?? result.outcome;
+    stats.reasons.set(reason, (stats.reasons.get(reason) ?? 0) + 1);
+  }
+  stats.last = { mode, outcome: result.outcome, ms: result.ms, file: filePaths[0] ?? null };
+}
+
+function statsLines(stats) {
+  if (stats.calls === 0) return ['stats: no hook calls yet in this process'];
+  const lines = [
+    `stats: ${stats.calls} calls · ${stats.withText} with output · ${stats.silent} silent · ${stats.failed} failed · avg ${Math.round(stats.totalMs / stats.calls)}ms`,
+    `last: ${stats.last.mode} ${stats.last.outcome} · ${stats.last.ms}ms · ${stats.last.file ?? '?'}`,
+  ];
+  if (stats.failed > 0) {
+    const reasons = [...stats.reasons]
+      .sort((a, b) => b[1] - a[1])
+      .map(([reason, count]) => `${reason} ×${count}`)
+      .join(' · ');
+    lines.push(`failures: ${reasons}`);
+  }
+  return lines;
+}
+
 function parseInvocation(rawInput) {
   const [verb = 'status', ...rest] = String(rawInput ?? '')
     .trim()
@@ -54,7 +106,7 @@ function parseInvocation(rawInput) {
   }
 }
 
-async function runAction({ ctx, state, config, agent, args, signal }) {
+async function runAction({ ctx, state, config, agent, args, signal, stats }) {
   const sessionKey = sessionKeyOf(agent);
   const cfg = resolveConfig(config);
   const repoRoot = resolveRepoRoot(ctx, agent, cfg);
@@ -67,6 +119,7 @@ async function runAction({ ctx, state, config, agent, args, signal }) {
       sessionOverride: status.sessionOverride,
       repoRoot,
       indexed: hasFathomIndex(repoRoot),
+      stats: stats ? { ...stats, reasons: Object.fromEntries(stats.reasons) } : null,
     };
   };
 
@@ -90,6 +143,7 @@ async function runAction({ ctx, state, config, agent, args, signal }) {
               .join(' ')}`,
             `repo: ${repoRoot}`,
             `index: ${hasFathomIndex(repoRoot) ? 'present' : 'missing (.fathom/index.db)'}`,
+            ...(stats ? statsLines(stats) : []),
           ].join('\n'),
         );
       }
@@ -206,8 +260,9 @@ function createTool(deps) {
 
 export function apply(ctx, config) {
   const state = new HookStateManager();
+  const stats = createStats();
   const pendingPreHints = new Map();
-  const deps = { ctx, state, config };
+  const deps = { ctx, state, config, stats };
 
   ctx.effect(
     () => () => {
@@ -235,9 +290,11 @@ export function apply(ctx, config) {
             signal: exec.signal,
             logger: ctx.logger,
           });
-          if (typeof hint === 'string' && hint) {
-            pendingPreHints.set(exec.token, { text: hint, createdAt: Date.now() });
-          }
+          recordCall(stats, 'pre-edit', targets, hint);
+          pendingPreHints.set(exec.token, {
+            receipt: receiptLine('pre-edit', targets, hint),
+            text: hint.text,
+          });
         }
       }
     } catch (error) {
@@ -260,7 +317,7 @@ export function apply(ctx, config) {
       ) {
         const { targets } = extractMutationTargets(exec.name, exec.arguments);
         if (targets.length > 0) {
-          postGuard = await runFathomHook({
+          const guard = await runFathomHook({
             ...cfg,
             mode: 'post-edit',
             repoRoot: resolveRepoRoot(ctx, exec.agent, cfg),
@@ -268,6 +325,8 @@ export function apply(ctx, config) {
             signal: exec.signal,
             logger: ctx.logger,
           });
+          recordCall(stats, 'post-edit', targets, guard);
+          postGuard = { receipt: receiptLine('post-edit', targets, guard), text: guard.text };
         }
       }
     } catch (error) {
@@ -275,8 +334,9 @@ export function apply(ctx, config) {
     }
 
     const decision = await next();
-    const combined = [preHint?.text, postGuard]
-      .filter((part) => typeof part === 'string' && part)
+    const combined = [preHint, postGuard]
+      .filter((part) => part)
+      .map((part) => blockOf(part.receipt, part.text))
       .join('\n\n');
 
     // A decision that replaces `value` may not also carry `content`.

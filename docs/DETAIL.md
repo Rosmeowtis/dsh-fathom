@@ -11,7 +11,17 @@ For every file mutation the agent performs, the plugin runs the Fathom CLI twice
 
 The hook output is appended to the tool result content the model reads; the tool itself, its arguments and its own output are untouched. The model keeps calling `edit` or `write` exactly as before and never has to know this plugin exists.
 
-Hooks are best effort. A missing Fathom CLI, a missing index, a non-zero exit, or a hook that runs past its timeout produces no text at all: the edit still succeeds and the tool result is what it would have been without the plugin.
+Each call is preceded by a receipt line carrying the mode, the file (plus a `+N` count for a multi-file edit), the elapsed time, and — when the hook said nothing — why:
+
+| Receipt tail | Meaning |
+| --- | --- |
+| *(nothing)* | The hook produced output, printed below the receipt. |
+| `· no signal` | The hook ran and had nothing to report for this file. |
+| `· FAILED: <reason>` | The hook could not run: missing index, missing CLI, non-zero exit, timeout. |
+
+Hooks are best effort: a failing hook never fails the edit, and the edit still succeeds whether or not Fathom has anything to say. What changes is that the failure is named in the tool result instead of disappearing.
+
+Process-wide counters (calls, with output, silent, failed, failures by reason, average latency, last call) are reported by `/fathom status` and the `fathom_hook` tool's `status` action.
 
 ## Compatible tools
 

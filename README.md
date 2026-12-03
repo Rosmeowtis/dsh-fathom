@@ -2,7 +2,19 @@
 
 Fathom pre-edit blast-radius hints and post-edit Graph-Diff guard hooks for DeepSeek Harness.
 
-Every file mutation the agent makes is wrapped by two calls to the Fathom CLI — `fathom hook pre-edit` before the tool runs and `fathom hook post-edit` after it. Their stdout is appended to the tool result, so the model sees what else depends on the file before the edit and what the edit changed afterwards. The tool the model calls is unchanged, and a missing CLI, a missing index, or a failing hook simply adds nothing.
+Every file mutation the agent makes is wrapped by two calls to the Fathom CLI — `fathom hook pre-edit` before the tool runs and `fathom hook post-edit` after it. Their stdout is appended to the tool result, so the model sees what else depends on the file before the edit and what the edit changed afterwards. The tool the model calls is unchanged.
+
+Each call leaves a one-line receipt above its output, so an edit never hides whether the hooks ran:
+
+```
+── fathom pre-edit · src/index.js · 38ms
+[fathom pre-edit hint for `src/index.js`]
+- Direct AST dependents: ...
+
+── fathom post-edit · src/index.js · 61ms · no signal
+```
+
+`no signal` means the hook ran and had nothing to report; `FAILED: <reason>` means it could not run at all (missing index, missing CLI, non-zero exit, timeout). `/fathom status` adds process-wide counters — calls, output, silence, failures by reason, average latency.
 
 Recognized tools: native `edit`, `write`, `apply_patch`, `str_replace_editor` (its `view` command is skipped), and the `dsh-hashline-edittool` tools `edit` (the `path` plus every `edits[].path`), `write`, `ast_edit`, `delete`, `rename`. Everything else is ignored.
 

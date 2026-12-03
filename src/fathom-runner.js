@@ -136,6 +136,15 @@ export async function runFathomIndex({ repoRoot, fathomBin = "fathom", force = f
   return { ok: res.ok, output, error: error ?? null };
 }
 
+function failureReason(res, timeoutMs) {
+  if (res.timedOut) return `timeout after ${timeoutMs}ms`;
+  if (res.aborted) return "aborted";
+  if (res.error) return res.error;
+  return `fathom exited ${res.code ?? "unknown"}`;
+}
+
+// Never throws: every run reports an outcome, so a caller can tell "nothing to
+// say about this file" from "the hook could not run" without guessing.
 export async function runFathomHook({
   mode,
   repoRoot,
@@ -148,6 +157,13 @@ export async function runFathomHook({
   signal,
   logger,
 }) {
+  const started = Date.now();
+  const done = (outcome, text = null, error = null) => ({
+    text,
+    outcome,
+    error,
+    ms: Date.now() - started,
+  });
   const debug = (message) => {
     try {
       logger?.debug?.(`[dsh-fathom] ${message}`);
@@ -157,25 +173,28 @@ export async function runFathomHook({
   };
 
   try {
-    if (!Array.isArray(filePaths) || filePaths.length === 0) return null;
+    if (!Array.isArray(filePaths) || filePaths.length === 0) return done("no-files");
     if (!repoRoot) {
       debug("no repoRoot resolved, skipping");
-      return null;
+      return done("no-repo", null, "no repository root");
     }
 
     if (!hasFathomIndex(repoRoot)) {
-      if (!autoIndex) return null;
+      if (!autoIndex) return done("no-index", null, "index missing (.fathom/index.db)");
       const indexed = await runFathomIndex({ repoRoot, fathomBin, signal });
       if (!indexed.ok) debug(`auto index failed: ${indexed.error ?? "unknown error"}`);
-      if (!hasFathomIndex(repoRoot)) return null;
+      if (!hasFathomIndex(repoRoot)) {
+        return done("no-index", null, `index missing after rebuild: ${indexed.error ?? "unknown error"}`);
+      }
     }
 
     const limited = filePaths.slice(0, Math.max(1, maxFilesPerCall));
     const chunks = [];
     const seen = new Set();
+    let failure = null;
 
     for (const filePath of limited) {
-      if (signal?.aborted) break;
+      if (signal?.aborted) return done("aborted", null, "aborted");
       const res = await runFathomCommand({
         bin: fathomBin,
         args: ["hook", mode, "--repo", repoRoot],
@@ -185,7 +204,8 @@ export async function runFathomHook({
         signal,
       });
       if (!res.ok) {
-        debug(`${mode} hook failed for ${filePath}: ${res.error ?? res.stderr.trim() ?? `exit ${res.code}`}`);
+        failure = failure ?? failureReason(res, timeoutMs);
+        debug(`${mode} hook failed for ${filePath}: ${failure}`);
         continue;
       }
       const text = res.stdout.trim();
@@ -194,15 +214,15 @@ export async function runFathomHook({
       chunks.push(text);
     }
 
-    if (chunks.length === 0) return null;
+    if (chunks.length === 0) return done(failure ? "failed" : "empty", null, failure);
 
     let output = chunks.join("\n\n");
     if (output.length > outputMaxChars) {
       output = `${output.slice(0, outputMaxChars)}\n...(fathom output truncated)`;
     }
-    return output;
+    return done("ok", output);
   } catch (error) {
     debug(`${mode} hook threw: ${error?.message ?? String(error)}`);
-    return null;
+    return done("failed", null, error?.message ?? String(error));
   }
 }

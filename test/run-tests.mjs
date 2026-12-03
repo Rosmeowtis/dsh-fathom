@@ -195,10 +195,13 @@ const hookInput = (root, filePaths, extra = {}) => ({
   ...extra,
 });
 
-test('runFathomHook stays silent without an index', async () => {
+test('runFathomHook reports a missing index instead of vanishing', async () => {
   const root = makeRepo(RECORDING_HOOK);
   try {
-    assert.equal(await runFathomHook(hookInput(root, ['a.js'])), null);
+    const result = await runFathomHook(hookInput(root, ['a.js']));
+    assert.equal(result.outcome, 'no-index');
+    assert.equal(result.text, null);
+    assert.match(result.error, /index missing/);
     assert.equal(fs.existsSync(path.join(root, 'stdin.json')), false, 'the CLI is never spawned');
   } finally {
     remove(root);
@@ -209,8 +212,10 @@ test('runFathomHook feeds { tool_input: { file_path } } on stdin and collects st
   const root = makeRepo(RECORDING_HOOK);
   writeIndex(root);
   try {
-    const output = await runFathomHook(hookInput(root, ['a.js']));
-    assert.equal(output, 'HINT pre-edit a.js');
+    const result = await runFathomHook(hookInput(root, ['a.js']));
+    assert.equal(result.outcome, 'ok');
+    assert.equal(result.text, 'HINT pre-edit a.js');
+    assert.equal(typeof result.ms, 'number');
 
     const sent = JSON.parse(fs.readFileSync(path.join(root, 'stdin.json'), 'utf8'));
     assert.deepEqual(sent, { tool_input: { file_path: 'a.js' } });
@@ -219,12 +224,14 @@ test('runFathomHook feeds { tool_input: { file_path } } on stdin and collects st
   }
 });
 
-test('runFathomHook degrades to null on timeout and on a broken CLI', async () => {
+test('runFathomHook degrades to a failure outcome on timeout and on a broken CLI', async () => {
   const slow = makeRepo(HANGING_HOOK);
   writeIndex(slow);
   try {
     const started = Date.now();
-    assert.equal(await runFathomHook(hookInput(slow, ['a.js'], { timeoutMs: 200 })), null);
+    const timedOut = await runFathomHook(hookInput(slow, ['a.js'], { timeoutMs: 200 }));
+    assert.equal(timedOut.outcome, 'failed');
+    assert.match(timedOut.error, /timeout/);
     assert.ok(Date.now() - started < 5000, 'the timeout ends the call');
   } finally {
     remove(slow);
@@ -236,7 +243,8 @@ test('runFathomHook degrades to null on timeout and on a broken CLI', async () =
     const missing = await runFathomHook(
       hookInput(broken, ['a.js'], { fathomBin: path.join(broken, 'no-such-fathom-binary') }),
     );
-    assert.equal(missing, null, 'a missing CLI is not an exception');
+    assert.equal(missing.outcome, 'failed', 'a missing CLI is not an exception');
+    assert.equal(missing.text, null);
   } finally {
     remove(broken);
   }
@@ -246,7 +254,7 @@ test('runFathomHook truncates output past outputMaxChars', async () => {
   const root = makeRepo(NOISY_HOOK);
   writeIndex(root);
   try {
-    const output = await runFathomHook(hookInput(root, ['a.js'], { outputMaxChars: 100 }));
+    const output = (await runFathomHook(hookInput(root, ['a.js'], { outputMaxChars: 100 }))).text;
     assert.ok(output.startsWith('x'.repeat(100)));
     assert.ok(output.length < 400);
     assert.match(output, /truncated/);
@@ -259,9 +267,9 @@ test('runFathomHook truncates output past outputMaxChars', async () => {
 // 4. apply() end to end
 // ---------------------------------------------------------------------------
 
-function makeHarness() {
-  const root = makeRepo(RECORDING_HOOK);
-  writeIndex(root);
+function makeHarness(hookBody = RECORDING_HOOK, { index = true } = {}) {
+  const root = makeRepo(hookBody);
+  if (index) writeIndex(root);
 
   const listeners = new Map();
   const tools = [];
@@ -341,6 +349,62 @@ test('apply: pre-edit and post-edit output are appended after the original conte
     assert.equal(decision.content.length, 2);
     assert.match(decision.content[1].text, /HINT pre-edit src\/app\.js/);
     assert.match(decision.content[1].text, /HINT post-edit src\/app\.js/);
+    // The receipt says the hook ran, on what, and how long it took.
+    assert.match(decision.content[1].text, /^── fathom pre-edit · src\/app\.js · \d+ms$/m);
+    assert.match(decision.content[1].text, /^── fathom post-edit · src\/app\.js · \d+ms$/m);
+  } finally {
+    remove(harness.root);
+  }
+});
+
+test('apply: a silent hook still leaves a "no signal" receipt', async () => {
+  const harness = makeHarness('process.exit(0);');
+  try {
+    apply(harness.ctx, { enabled: true, fathomBin: process.execPath, timeoutMs: 5000 });
+
+    const { content } = await runToolPair(harness, editCall('tok-7', { id: 'session-4' }));
+    assert.equal(content.length, 2);
+    assert.match(content[1].text, /^── fathom pre-edit · src\/app\.js · \d+ms · no signal$/m);
+    assert.match(content[1].text, /^── fathom post-edit · src\/app\.js · \d+ms · no signal$/m);
+  } finally {
+    remove(harness.root);
+  }
+});
+
+test('apply: a failing hook names its reason in the receipt and in the stats', async () => {
+  const harness = makeHarness(RECORDING_HOOK, { index: false });
+  try {
+    apply(harness.ctx, { enabled: true, fathomBin: process.execPath, timeoutMs: 5000 });
+    const tool = harness.tools.find((entry) => entry.name === 'fathom_hook');
+
+    const { content } = await runToolPair(harness, editCall('tok-8', { id: 'session-5' }));
+    assert.match(content[1].text, /^── fathom pre-edit .* · FAILED: index missing \(\.fathom\/index\.db\)$/m);
+
+    const status = await tool.execute({ action: 'status' }, { agent: { id: 'session-5' } });
+    assert.match(status.message, /stats: 2 calls · 0 with output · 0 silent · 2 failed/);
+    assert.match(status.message, /failures: index missing \(\.fathom\/index\.db\) ×2/);
+    assert.equal(status.status.stats.failed, 2);
+    assert.deepEqual(status.status.stats.reasons, { 'index missing (.fathom/index.db)': 2 });
+  } finally {
+    remove(harness.root);
+  }
+});
+
+test('apply: the status counts what actually ran', async () => {
+  const harness = makeHarness();
+  try {
+    apply(harness.ctx, { enabled: true, fathomBin: process.execPath, timeoutMs: 5000 });
+    const tool = harness.tools.find((entry) => entry.name === 'fathom_hook');
+
+    const before = await tool.execute({ action: 'status' }, { agent: { id: 'session-6' } });
+    assert.match(before.message, /stats: no hook calls yet in this process/);
+
+    await runToolPair(harness, editCall('tok-9', { id: 'session-6' }));
+
+    const after = await tool.execute({ action: 'status' }, { agent: { id: 'session-6' } });
+    assert.match(after.message, /stats: 2 calls · 2 with output · 0 silent · 0 failed · avg \d+ms/);
+    assert.match(after.message, /last: post-edit ok · \d+ms · src\/app\.js/);
+    assert.doesNotMatch(after.message, /failures:/);
   } finally {
     remove(harness.root);
   }
