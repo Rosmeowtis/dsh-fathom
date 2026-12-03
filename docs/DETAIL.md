@@ -1,5 +1,7 @@
 # Fathom edit hooks
 
+English | [中文](DETAIL.zh.md)
+
 Fathom keeps a dependency graph of the workspace and can answer two questions about a file about to change: what else breaks (blast radius), and what the change actually touched (Graph-Diff). This plugin puts those answers in front of the model at the moment it edits, by calling the Fathom CLI as a hook.
 
 ## What it does
