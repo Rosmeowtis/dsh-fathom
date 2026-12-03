@@ -9,7 +9,7 @@ const fromRepo = (relative) => new URL(relative, import.meta.url);
 
 const { extractMutationTargets } = await import(fromRepo('../src/extractor.js').href);
 const { DEFAULTS, resolveConfig, HookStateManager } = await import(fromRepo('../src/config.js').href);
-const { runFathomHook } = await import(fromRepo('../src/fathom-runner.js').href);
+const { runFathomHook, runFathomIndex } = await import(fromRepo('../src/fathom-runner.js').href);
 const { apply } = await import(fromRepo('../src/index.js').href);
 
 // ---------------------------------------------------------------------------
@@ -258,6 +258,26 @@ test('runFathomHook truncates output past outputMaxChars', async () => {
     assert.ok(output.startsWith('x'.repeat(100)));
     assert.ok(output.length < 400);
     assert.match(output, /truncated/);
+  } finally {
+    remove(root);
+  }
+});
+
+test('runFathomIndex adds .fathom/ to .gitignore once and keeps what was there', async () => {
+  const root = makeRepo('process.exit(0);');
+  fs.writeFileSync(path.join(root, 'index'), 'process.exit(0);'); // stands in for `fathom index <root>`
+  const gitignore = path.join(root, '.gitignore');
+  fs.writeFileSync(gitignore, 'node_modules');
+  try {
+    const first = await runFathomIndex({ repoRoot: root, fathomBin: process.execPath });
+    assert.equal(first.ok, true);
+    assert.match(first.output, /\.fathom\/ added to \.gitignore/);
+    assert.equal(fs.readFileSync(gitignore, 'utf8'), 'node_modules\n.fathom/\n');
+
+    const second = await runFathomIndex({ repoRoot: root, fathomBin: process.execPath });
+    assert.equal(second.ok, true);
+    assert.doesNotMatch(second.output, /added to \.gitignore/);
+    assert.equal(fs.readFileSync(gitignore, 'utf8'), 'node_modules\n.fathom/\n', 'no duplicate line');
   } finally {
     remove(root);
   }

@@ -27,6 +27,25 @@ export function hasFathomIndex(repoRoot) {
   }
 }
 
+const GITIGNORE_ENTRY = ".fathom/";
+
+// The index is machine state, not source: keep it out of the repo's history.
+// Returns true when the entry had to be added, false when it was already covered.
+export function ensureGitignoreEntry(repoRoot, entry = GITIGNORE_ENTRY) {
+  const file = path.join(repoRoot, ".gitignore");
+  const current = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  const covered = current.split(/\r?\n/).some((raw) => {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) return false;
+    return line.replace(/^\/+/, "").replace(/\/?\*+$/, "").replace(/\/+$/, "") === ".fathom";
+  });
+  if (covered) return false;
+
+  const separator = current && !current.endsWith("\n") ? "\n" : "";
+  fs.writeFileSync(file, `${current}${separator}${entry}\n`);
+  return true;
+}
+
 export function runFathomCommand({ bin, args, cwd, stdinText, timeoutMs, signal }) {
   return new Promise((resolve) => {
     const result = { ok: false, code: null, stdout: "", stderr: "", timedOut: false, aborted: false, error: null };
@@ -128,10 +147,18 @@ export async function runFathomIndex({ repoRoot, fathomBin = "fathom", force = f
   if (force) args.push("--force");
 
   const res = await runFathomCommand({ bin: fathomBin, args, cwd: repoRoot, timeoutMs, signal });
-  const output = res.stdout.trim() || res.stderr.trim();
+  let output = res.stdout.trim() || res.stderr.trim();
   let error = res.error;
   if (!error && res.timedOut) error = `fathom index timed out after ${timeoutMs}ms`;
   if (!error && !res.ok) error = res.stderr.trim() || `fathom index exited with code ${res.code}`;
+
+  if (res.ok) {
+    try {
+      if (ensureGitignoreEntry(repoRoot)) output = `${output}\n${GITIGNORE_ENTRY} added to .gitignore`.trim();
+    } catch {
+      // a read-only .gitignore never invalidates a finished index
+    }
+  }
 
   return { ok: res.ok, output, error: error ?? null };
 }

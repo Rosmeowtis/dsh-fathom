@@ -60,4 +60,4 @@ Configuration covers whether hooks run at all, how long a hook may take, how muc
 ## Requirements
 
 - The `fathom` CLI on the session `PATH`.
-- An index at `.fathom/index.db` in the workspace. Until one exists the plugin stays silent; build one with `/fathom index`.
+- An index at `.fathom/index.db` in the workspace. Until one exists the plugin stays silent; build one with `/fathom index`, which also adds `.fathom/` to the workspace `.gitignore` (the index is machine state, not source).

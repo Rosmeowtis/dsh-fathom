@@ -26,6 +26,6 @@ Session control, each inheriting the global configuration until overridden:
 
 The `fathom_hook` tool offers the same controls to the model. Configuration is edited on the plugin's page in the plugin manager and applies on the next edit without restarting the process.
 
-Requires the `fathom` CLI on `PATH` and an index at `.fathom/index.db` in the workspace; `/fathom index` builds one.
+Requires the `fathom` CLI on `PATH` and an index at `.fathom/index.db` in the workspace; `/fathom index` builds one and adds `.fathom/` to that workspace's `.gitignore`.
 
 Full details: [docs/DETAIL.md](docs/DETAIL.md).
